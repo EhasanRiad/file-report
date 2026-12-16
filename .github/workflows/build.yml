@@ -16,6 +16,7 @@ env:
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -37,18 +38,28 @@ jobs:
           --exclude-module tkinter.test main.py
       - name: Smoke test built exe (--self-test)
         shell: pwsh
+        timeout-minutes: 3
         run: |
-          $proc = Start-Process -FilePath dist/FileManager.exe -ArgumentList '--self-test' -Wait -PassThru
           $report = Join-Path $env:TEMP 'fmqt-selftest.txt'
+          Remove-Item $report -ErrorAction SilentlyContinue
+          $proc = Start-Process -FilePath dist/FileManager.exe -ArgumentList '--self-test' -PassThru
+          if (-not $proc.WaitForExit(90000)) {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            Get-Process FileManager -ErrorAction SilentlyContinue | Stop-Process -Force
+            if (Test-Path $report) { Get-Content $report }
+            throw "self-test timed out after 90s"
+          }
           if (Test-Path $report) { Get-Content $report }
           if ($proc.ExitCode -ne 0) { throw "self-test exit $($proc.ExitCode)" }
       - name: GUI smoke test (opens and stays open)
         shell: pwsh
+        timeout-minutes: 3
         run: |
           $p = Start-Process -FilePath dist/FileManager.exe -PassThru
           Start-Sleep -Seconds 6
           if ($p.HasExited) { throw "GUI exited early, code $($p.ExitCode)" }
-          Stop-Process -Id $p.Id -Force
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Get-Process FileManager -ErrorAction SilentlyContinue | Stop-Process -Force
           Write-Host "GUI smoke OK"
       - name: Checksum
         shell: pwsh
