@@ -83,6 +83,7 @@ def self_test():
         out_dir = os.path.join(tmp, "out")
         os.makedirs(out_dir)
         extracted = zb.extract(["প্রাইস-লিস্ট.pdf"], out_dir)
+        zb.zf.close()
         if not extracted or not os.path.exists(extracted[0]):
             failures.append("zip extract failed")
 
@@ -94,7 +95,10 @@ def self_test():
             fh.write(report)
     except OSError:
         pass
-    print(report)
+    try:
+        print(report)
+    except Exception:
+        pass  # windowed exe has no stdout
     return 0 if not failures else 1
 
 
