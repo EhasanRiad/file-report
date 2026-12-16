@@ -1,4 +1,4 @@
-name: Build File-Report EXE
+name: Build File Manager (Windows)
 
 on:
   push:
@@ -9,64 +9,66 @@ permissions:
   contents: write
 
 env:
-  VERSION: v2.0.0
+  VERSION: v3.0.0
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
 
 jobs:
   build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-python@v5
         with:
-          dotnet-version: 8.0.x
-
-      - name: Build (Release)
+          python-version: "3.12"
+      - name: Install dependencies + PyInstaller
+        run: pip install pyinstaller -r requirements.txt
+      - name: Run core tests
+        run: python -m unittest discover -s tests -v
+      - name: Build FileManager.exe (onefile, windowed)
+        run: >
+          pyinstaller --onefile --windowed --name FileManager
+          --icon app.ico --add-data "app.ico;." --add-data "fonts;fonts"
+          --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick
+          --exclude-module PySide6.QtQuickWidgets --exclude-module PySide6.QtNetwork
+          --exclude-module PySide6.QtOpenGL --exclude-module PySide6.QtOpenGLWidgets
+          --exclude-module PySide6.QtPdf --exclude-module PySide6.QtDBus
+          --exclude-module PySide6.QtSql --exclude-module PySide6.QtTest
+          --exclude-module tkinter.test main.py
+      - name: Smoke test built exe (--self-test)
         shell: pwsh
         run: |
-          dotnet build src/FileReport/FileReport.csproj -c Release -o publish
-          if (-not (Test-Path publish/File-Report.exe)) { throw "File-Report.exe তৈরি হয়নি" }
-          Get-Item publish/File-Report.exe | Select-Object Name, Length
-
-      - name: Self-test (duplicate / old / big / HTML logic)
-        shell: pwsh
-        run: |
-          $resultFile = Join-Path $env:RUNNER_TEMP "selftest.txt"
-          $p = Start-Process -FilePath publish/File-Report.exe `
-            -ArgumentList "--self-test=$resultFile" -Wait -PassThru
-          if (Test-Path $resultFile) { Get-Content $resultFile }
-          if ($p.ExitCode -ne 0) { throw "Self-test failed, exit code $($p.ExitCode)" }
-
+          $proc = Start-Process -FilePath dist/FileManager.exe -ArgumentList '--self-test' -Wait -PassThru
+          $report = Join-Path $env:TEMP 'fmqt-selftest.txt'
+          if (Test-Path $report) { Get-Content $report }
+          if ($proc.ExitCode -ne 0) { throw "self-test exit $($proc.ExitCode)" }
       - name: GUI smoke test (opens and stays open)
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath publish/File-Report.exe -PassThru
-          Start-Sleep -Seconds 5
-          if ($p.HasExited) { throw "GUI চালু হয়েই বন্ধ হয়ে গেছে, exit code $($p.ExitCode)" }
+          $p = Start-Process -FilePath dist/FileManager.exe -PassThru
+          Start-Sleep -Seconds 6
+          if ($p.HasExited) { throw "GUI exited early, code $($p.ExitCode)" }
           Stop-Process -Id $p.Id -Force
-          Write-Host "GUI smoke test OK"
-
+          Write-Host "GUI smoke OK"
       - name: Checksum
         shell: pwsh
         run: |
-          $hash = (Get-FileHash publish/File-Report.exe -Algorithm SHA256).Hash.ToLower()
-          "$hash  File-Report.exe" | Set-Content publish/File-Report.exe.sha256 -Encoding ascii
-          Get-Content publish/File-Report.exe.sha256
-
-      # artifact আপলোড নেই — সরাসরি GitHub Release-এ যাবে
+          $hash = (Get-FileHash dist/FileManager.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  FileManager.exe" | Set-Content dist/FileManager.exe.sha256 -Encoding ascii
+      # No artifact upload: publish straight to GitHub Release.
       - name: Publish to GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $notes = "ফাইল ম্যানেজার $env:VERSION — ইনস্ট্যান্ট সার্চসহ পুরো ফাইল ম্যানেজার, ডুপ্লিকেট/পুরনো/বড় ফাইলের স্মার্ট টুলস।`n" +
-            "File-Report.exe ডাউনলোড করে ডাবল-ক্লিক করলেই চলবে, ইনস্টল লাগবে না (Windows 10/11)।`n" +
+          $notes = "ফাইল ম্যানেজার $env:VERSION (Qt) — ইনস্ট্যান্ট সার্চ, স্থায়ী ইনডেক্স, ZIP অ্যাপের ভেতরেই খোলে।`n" +
+            "FileManager.exe ডাউনলোড করে ডাবল-ক্লিক করলেই চলবে, ইনস্টল লাগবে না।`n" +
             "ডেভেলপার: ইহসান রিয়াদ / Ehasan Riad — https://facebook.com/EhasanRiad"
           gh release view $env:VERSION *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $env:VERSION publish/File-Report.exe publish/File-Report.exe.sha256 --clobber
+            gh release upload $env:VERSION dist/FileManager.exe dist/FileManager.exe.sha256 --clobber
           } else {
-            gh release create $env:VERSION publish/File-Report.exe publish/File-Report.exe.sha256 `
+            gh release create $env:VERSION dist/FileManager.exe dist/FileManager.exe.sha256 `
               --title "ফাইল ম্যানেজার $env:VERSION" --notes $notes
           }
           if ($LASTEXITCODE -ne 0) { throw "Release publish failed" }
