@@ -9,13 +9,13 @@
     <AssemblyName>File-Report</AssemblyName>
     <RootNamespace>FileReport</RootNamespace>
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <Version>1.0.1</Version>
-    <FileVersion>1.0.1.0</FileVersion>
-    <AssemblyVersion>1.0.1.0</AssemblyVersion>
-    <Product>ফাইল রিপোর্ট (File Report)</Product>
-    <Title>ফাইল রিপোর্ট</Title>
+    <Version>2.0.0</Version>
+    <FileVersion>2.0.0.0</FileVersion>
+    <AssemblyVersion>2.0.0.0</AssemblyVersion>
+    <Product>ফাইল ম্যানেজার (File Manager)</Product>
+    <Title>ফাইল ম্যানেজার</Title>
     <Company>Ehasan Riad</Company>
-    <Description>ডুপ্লিকেট, পুরনো আর বড় ফাইলের রিপোর্ট — ডেভেলপার: ইহসান রিয়াদ / Ehasan Riad, https://facebook.com/EhasanRiad</Description>
+    <Description>ফাইল ম্যানেজার — ইনস্ট্যান্ট সার্চ, ডুপ্লিকেট, পুরনো আর বড় ফাইলের টুলস — ডেভেলপার: ইহসান রিয়াদ / Ehasan Riad, https://facebook.com/EhasanRiad</Description>
     <DebugSymbols>false</DebugSymbols>
     <DebugType>none</DebugType>
   </PropertyGroup>
@@ -26,6 +26,8 @@
     <Reference Include="System.Drawing" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="Microsoft.VisualBasic" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
   </ItemGroup>
 
   <ItemGroup>

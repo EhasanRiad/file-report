@@ -17,8 +17,8 @@ namespace FileReport
 {
     internal static class Program
     {
-        public const string AppName = "ফাইল রিপোর্ট";
-        public const string Version = "1.0.1";
+        public const string AppName = "ফাইল ম্যানেজার";
+        public const string Version = "2.0.0";
         public const string Developer = "ইহসান রিয়াদ / Ehasan Riad";
         public const string DeveloperUrl = "https://facebook.com/EhasanRiad";
 
@@ -38,7 +38,7 @@ namespace FileReport
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new MainForm());
+            Application.Run(new ManagerForm());
             return 0;
         }
     }
@@ -448,7 +448,7 @@ namespace FileReport
 
         public MainForm()
         {
-            Text = Program.AppName + " — File Report";
+            Text = "ফাইল রিপোর্ট — File Report";
             Width = 980;
             Height = 680;
             MinimumSize = new Size(760, 520);
@@ -1164,12 +1164,74 @@ namespace FileReport
                 if (!html.Contains(Program.DeveloperUrl)) failures.Add("html branding missing");
                 if (!html.Contains("ডুপ্লিকেট")) failures.Add("html dup section missing");
 
+                // ---- v2.0: ইনডেক্স + সার্চ ----
+                string priceA = Path.Combine(root, "প্রাইস-লিস্ট.pdf");
+                string priceB = Path.Combine(root, "sub", "আমার-প্রাইস.txt");
+                string photo = Path.Combine(root, "photo.jpg");
+                File.WriteAllText(priceA, "price");
+                File.WriteAllText(priceB, "price2");
+                File.WriteAllBytes(photo, new byte[100]);
+                using (var idx = new FileIndex())
+                {
+                    idx.BuildFromRoots(new[] { root });
+                    if (idx.Count < 8) failures.Add("index count=" + idx.Count);
+                    var outcome = idx.Search("প্রাইস", SearchFilter.All, 50);
+                    if (outcome.TotalMatches != 2)
+                        failures.Add("search matches=" + outcome.TotalMatches + " expected 2");
+                    else if (!outcome.Results[0].Name.StartsWith("প্রাইস"))
+                        failures.Add("search ranking: starts-with not first");
+                    var docOnly = idx.Search("প্রাইস", SearchFilter.Documents, 50);
+                    if (docOnly.TotalMatches != 2)
+                        failures.Add("doc filter=" + docOnly.TotalMatches);
+                    var imgOnly = idx.Search("প্রাইস", SearchFilter.Images, 50);
+                    if (imgOnly.TotalMatches != 0)
+                        failures.Add("image filter=" + imgOnly.TotalMatches);
+                    var today = idx.Search("photo", SearchFilter.Today, 50);
+                    if (today.TotalMatches != 1)
+                        failures.Add("today filter=" + today.TotalMatches);
+                    if (idx.LargestFiles(1).Count == 0 ||
+                        idx.LargestFiles(1)[0].Path != big)
+                        failures.Add("index largest wrong");
+                    if (idx.OldestFiles(180, 10).Count != 1)
+                        failures.Add("index oldest wrong");
+                }
+
+                // ---- v2.0: অর্গানাইজ প্ল্যান + undo ----
+                string orgDir = Path.Combine(root, "org");
+                Directory.CreateDirectory(orgDir);
+                File.WriteAllText(Path.Combine(orgDir, "a.jpg"), "x");
+                File.WriteAllText(Path.Combine(orgDir, "b.pdf"), "y");
+                File.WriteAllText(Path.Combine(orgDir, "c.mp4"), "z");
+                var plans = Ops.OrganizePlan(orgDir);
+                if (plans.Count != 3) failures.Add("organize plans=" + plans.Count);
+                if (!plans.Any(pl => pl.To.Contains("ছবি")))
+                    failures.Add("organize category ছবি missing");
+                var orgErrors = new List<string>();
+                var doneMoves = Ops.ExecuteMoves(plans, orgErrors);
+                if (doneMoves.Count != 3 || orgErrors.Count != 0)
+                    failures.Add("organize execute=" + doneMoves.Count);
+                if (!File.Exists(Path.Combine(orgDir, "ছবি", "a.jpg")))
+                    failures.Add("organize file not moved");
+                int undone = Ops.UndoMoves(doneMoves);
+                if (undone != 3 || !File.Exists(Path.Combine(orgDir, "a.jpg")))
+                    failures.Add("organize undo=" + undone);
+
+                // ---- v2.0: ZIP roundtrip ----
+                string zipPath = Path.Combine(root, "test.zip");
+                Ops.CreateZip(new List<string> { a, Path.Combine(root, "sub") }, zipPath);
+                string extracted = Ops.ExtractHere(zipPath);
+                if (!File.Exists(Path.Combine(extracted, "a.txt")))
+                    failures.Add("zip extract a.txt missing");
+                if (!File.Exists(Path.Combine(extracted, "sub", "b.txt")))
+                    failures.Add("zip extract sub/b.txt missing");
+
                 string report = failures.Count == 0
                     ? "SELF-TEST PASS: files=" + r.Files.Count +
                       " dupGroups=" + r.Duplicates.Count +
                       " dupWaste=" + r.DupWaste +
                       " old=" + r.OldFiles.Count +
-                      " total=" + Format.Size(r.TotalSize)
+                      " total=" + Format.Size(r.TotalSize) +
+                      " index+search+organize+zip OK"
                     : "SELF-TEST FAIL: " + string.Join("; ", failures);
 
                 if (!string.IsNullOrEmpty(resultPath))
