@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 env:
-  VERSION: v1.0.1
+  VERSION: v2.0.0
 
 jobs:
   build:
@@ -59,7 +59,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $notes = "ফাইল রিপোর্ট $env:VERSION — ডুপ্লিকেট, পুরনো আর বড় ফাইলের রিপোর্ট।`n" +
+          $notes = "ফাইল ম্যানেজার $env:VERSION — ইনস্ট্যান্ট সার্চসহ পুরো ফাইল ম্যানেজার, ডুপ্লিকেট/পুরনো/বড় ফাইলের স্মার্ট টুলস।`n" +
             "File-Report.exe ডাউনলোড করে ডাবল-ক্লিক করলেই চলবে, ইনস্টল লাগবে না (Windows 10/11)।`n" +
             "ডেভেলপার: ইহসান রিয়াদ / Ehasan Riad — https://facebook.com/EhasanRiad"
           gh release view $env:VERSION *> $null
@@ -67,6 +67,6 @@ jobs:
             gh release upload $env:VERSION publish/File-Report.exe publish/File-Report.exe.sha256 --clobber
           } else {
             gh release create $env:VERSION publish/File-Report.exe publish/File-Report.exe.sha256 `
-              --title "ফাইল রিপোর্ট $env:VERSION" --notes $notes
+              --title "ফাইল ম্যানেজার $env:VERSION" --notes $notes
           }
           if ($LASTEXITCODE -ne 0) { throw "Release publish failed" }
