@@ -1,4 +1,5 @@
-bin/
-obj/
-publish/
-*.user
+__pycache__/
+.venv/
+dist/
+build/
+*.spec
