@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- .NET Framework 4.8 Windows 10/11-এ আগে থেকেই থাকে, তাই EXE portable:
+         আলাদা কিছু ইনস্টল লাগে না, single-file ডাবল-ক্লিকেই চলে। -->
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <AssemblyName>File-Report</AssemblyName>
+    <RootNamespace>FileReport</RootNamespace>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <FileVersion>1.0.0.0</FileVersion>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <Product>ফাইল রিপোর্ট (File Report)</Product>
+    <Title>ফাইল রিপোর্ট</Title>
+    <Company>Ehasan Riad</Company>
+    <Description>ডুপ্লিকেট, পুরনো আর বড় ফাইলের রিপোর্ট — ডেভেলপার: ইহসান রিয়াদ / Ehasan Riad, https://facebook.com/EhasanRiad</Description>
+    <DebugSymbols>false</DebugSymbols>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="Microsoft.VisualBasic" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- বিল্ড মেশিনে .NET Framework targeting pack না থাকলেও বিল্ড হবে -->
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48"
+                      Version="1.0.3" PrivateAssets="All" />
+  </ItemGroup>
+
+</Project>
