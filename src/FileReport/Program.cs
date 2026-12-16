@@ -18,7 +18,7 @@ namespace FileReport
     internal static class Program
     {
         public const string AppName = "ফাইল রিপোর্ট";
-        public const string Version = "1.0.0";
+        public const string Version = "1.0.1";
         public const string Developer = "ইহসান রিয়াদ / Ehasan Riad";
         public const string DeveloperUrl = "https://facebook.com/EhasanRiad";
 
@@ -230,11 +230,11 @@ namespace FileReport
                     }
                     catch { result.ErrorCount++; }
 
-                    if (++sinceReport >= 2000)
+                    if (++sinceReport >= 500)
                     {
                         sinceReport = 0;
                         Report(progress,
-                            "স্ক্যান হচ্ছে… এখন পর্যন্ত " + result.Files.Count + "টি ফাইল", null);
+                            "স্ক্যান হচ্ছে: " + root + " — এখন পর্যন্ত " + result.Files.Count + "টি ফাইল", null);
                     }
                 }
             }
@@ -441,6 +441,10 @@ namespace FileReport
         private ScanResult result;
         private CancellationTokenSource scanCts;
         private bool scanning;
+        private readonly System.Windows.Forms.Timer scanTimer = new System.Windows.Forms.Timer { Interval = 500 };
+        private DateTime scanStarted;
+        private string lastProgressMessage = "";
+        private int progressPercent = -1;
 
         public MainForm()
         {
@@ -454,6 +458,7 @@ namespace FileReport
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch { /* আইকন না পেলেও অ্যাপ চলবে */ }
 
+            scanTimer.Tick += (s, e) => UpdateScanStatus();
             BuildLayout();
             AddDefaultFolders();
             UpdateButtons();
@@ -481,10 +486,10 @@ namespace FileReport
                 RowCount = 4,
                 Padding = new Padding(0)
             };
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 124));
             Controls.Add(root);
 
             // --- হেডার ---
@@ -609,7 +614,8 @@ namespace FileReport
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
                 RowCount = 3,
-                Padding = new Padding(14, 4, 14, 12)
+                Padding = new Padding(14, 6, 14, 10),
+                BackColor = BgSoft
             };
             bottom.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             bottom.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -665,12 +671,14 @@ namespace FileReport
             bottom.Controls.Add(actionRow, 0, 0);
 
             progressBar.Dock = DockStyle.Fill;
-            progressBar.Height = 14;
-            progressBar.Margin = new Padding(0, 6, 0, 2);
+            progressBar.Height = 24;
+            progressBar.Margin = new Padding(0, 8, 0, 4);
+            progressBar.ForeColor = Accent;
             bottom.Controls.Add(progressBar, 0, 1);
 
             statusLabel.AutoSize = true;
-            statusLabel.ForeColor = Color.FromArgb(75, 85, 99);
+            statusLabel.Font = UiFont(11f, FontStyle.Bold);
+            statusLabel.ForeColor = AccentDark;
             statusLabel.Text = "প্রস্তুত। ডাবল-ক্লিক করলে ফাইলটা Explorer-এ দেখাবে।";
             bottom.Controls.Add(statusLabel, 0, 2);
 
@@ -798,22 +806,34 @@ namespace FileReport
 
             scanning = true;
             scanCts = new CancellationTokenSource();
+            scanStarted = DateTime.Now;
+            lastProgressMessage = "স্ক্যান শুরু হচ্ছে";
+            progressPercent = -1;
+            summaryBox.Text = "স্ক্যান চলছে…\r\n\r\n" +
+                "নিচের প্রগ্রেস বারে অগ্রগতি দেখা যাবে। বড় ফোল্ডার হলে একটু সময় লাগতে পারে।\r\n" +
+                "থামাতে চাইলে \"বাতিল\" বাটন চাপুন।";
             UpdateButtons();
             progressBar.Style = ProgressBarStyle.Marquee;
-            statusLabel.Text = "স্ক্যান শুরু হচ্ছে…";
+            progressBar.MarqueeAnimationSpeed = 30;
+            UpdateScanStatus();
+            scanTimer.Start();
 
             var progress = new Progress<ScanProgress>(p =>
             {
-                statusLabel.Text = p.Message;
+                lastProgressMessage = p.Message;
                 if (p.Percent.HasValue)
                 {
+                    progressPercent = Math.Max(0, Math.Min(100, p.Percent.Value));
                     progressBar.Style = ProgressBarStyle.Continuous;
-                    progressBar.Value = Math.Max(0, Math.Min(100, p.Percent.Value));
+                    progressBar.Value = progressPercent;
                 }
                 else
                 {
+                    progressPercent = -1;
                     progressBar.Style = ProgressBarStyle.Marquee;
+                    progressBar.MarqueeAnimationSpeed = 30;
                 }
+                UpdateScanStatus();
             });
 
             try
@@ -845,6 +865,7 @@ namespace FileReport
             }
             finally
             {
+                scanTimer.Stop();
                 scanning = false;
                 if (scanCts != null) { scanCts.Dispose(); scanCts = null; }
                 UpdateButtons();
@@ -1075,8 +1096,19 @@ namespace FileReport
             }
         }
 
+        private void UpdateScanStatus()
+        {
+            if (!scanning) return;
+            int seconds = (int)(DateTime.Now - scanStarted).TotalSeconds;
+            string dots = new string('.', 1 + (seconds % 3));
+            statusLabel.Text = lastProgressMessage + dots +
+                (progressPercent >= 0 ? "  (" + progressPercent + "%)" : "") +
+                "  —  " + seconds + " সেকেন্ড চলছে";
+        }
+
         private void UpdateButtons()
         {
+            scanButton.Text = scanning ? "স্ক্যান হচ্ছে…" : "স্ক্যান করুন";
             scanButton.Enabled = !scanning;
             cancelButton.Enabled = scanning;
             exportButton.Enabled = !scanning && result != null;
