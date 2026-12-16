@@ -1,0 +1,72 @@
+name: Build File-Report EXE
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  VERSION: v1.0.0
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Build (Release)
+        shell: pwsh
+        run: |
+          dotnet build src/FileReport/FileReport.csproj -c Release -o publish
+          if (-not (Test-Path publish/File-Report.exe)) { throw "File-Report.exe তৈরি হয়নি" }
+          Get-Item publish/File-Report.exe | Select-Object Name, Length
+
+      - name: Self-test (duplicate / old / big / HTML logic)
+        shell: pwsh
+        run: |
+          $resultFile = Join-Path $env:RUNNER_TEMP "selftest.txt"
+          $p = Start-Process -FilePath publish/File-Report.exe `
+            -ArgumentList "--self-test=$resultFile" -Wait -PassThru
+          if (Test-Path $resultFile) { Get-Content $resultFile }
+          if ($p.ExitCode -ne 0) { throw "Self-test failed, exit code $($p.ExitCode)" }
+
+      - name: GUI smoke test (opens and stays open)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath publish/File-Report.exe -PassThru
+          Start-Sleep -Seconds 5
+          if ($p.HasExited) { throw "GUI চালু হয়েই বন্ধ হয়ে গেছে, exit code $($p.ExitCode)" }
+          Stop-Process -Id $p.Id -Force
+          Write-Host "GUI smoke test OK"
+
+      - name: Checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash publish/File-Report.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  File-Report.exe" | Set-Content publish/File-Report.exe.sha256 -Encoding ascii
+          Get-Content publish/File-Report.exe.sha256
+
+      # artifact আপলোড নেই — সরাসরি GitHub Release-এ যাবে
+      - name: Publish to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = "ফাইল রিপোর্ট $env:VERSION — ডুপ্লিকেট, পুরনো আর বড় ফাইলের রিপোর্ট।`n" +
+            "File-Report.exe ডাউনলোড করে ডাবল-ক্লিক করলেই চলবে, ইনস্টল লাগবে না (Windows 10/11)।`n" +
+            "ডেভেলপার: ইহসান রিয়াদ / Ehasan Riad — https://facebook.com/EhasanRiad"
+          gh release view $env:VERSION *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:VERSION publish/File-Report.exe publish/File-Report.exe.sha256 --clobber
+          } else {
+            gh release create $env:VERSION publish/File-Report.exe publish/File-Report.exe.sha256 `
+              --title "ফাইল রিপোর্ট $env:VERSION" --notes $notes
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Release publish failed" }
