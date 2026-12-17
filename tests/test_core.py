@@ -72,6 +72,43 @@ class CoreTest(unittest.TestCase):
         core.undo_moves(undo)
         self.assertTrue(os.path.exists(os.path.join(org, "a.jpg")))
 
+    def test_mem_index_search(self):
+        mem = core.MemIndex()
+        rows = [(f"/x/{n}", n, 10, 1.0, 0) for n in
+                ["price-list.pdf", "my price.txt", "reprice.jpg", "প্রাইস-২০২৬.pdf",
+                 "notes-2026.md", "img.jpg"]]
+        rows.append(("/x/Price", "Price", 0, 1.0, 1))
+        mem.load_rows(rows)
+        res, total, capped = mem.search("price")
+        names = [e.name for e in res]
+        self.assertEqual(total, 4)
+        self.assertFalse(capped)
+        self.assertEqual(names[0], "Price")                    # folder first
+        self.assertEqual(names[1], "price-list.pdf")           # prefix
+        self.assertEqual(names[2], "my price.txt")             # word start
+        self.assertEqual(names[3], "reprice.jpg")             # inside a word
+        self.assertEqual(mem.search("২০২৬")[1], 2)             # Bengali digits == ASCII
+        self.assertEqual(mem.search("2026 প্রাইস")[1], 1)      # every word must match
+        self.assertEqual(mem.search("price", "image")[1], 1)
+        self.assertEqual(mem.search("price", "doc")[1], 2)
+        mem.search("pr")
+        self.assertEqual(mem.search("pri")[1], mem.search("pri")[1])
+        self.assertEqual(mem.search("zzz")[1], 0)
+
+    def test_mem_index_cap_and_narrowing(self):
+        mem = core.MemIndex()
+        mem.CAP = 50
+        mem.load_rows([(f"/x/file{i}.txt", f"file{i}.txt", 1, 1.0, 0)
+                       for i in range(200)])
+        res, total, capped = mem.search("file")
+        self.assertTrue(capped)
+        self.assertEqual(total, 50)
+        res, total, capped = mem.search("file19")
+        self.assertEqual((total, capped), (11, False))
+        res, total, capped = mem.search("file199")      # narrows from previous hits
+        self.assertEqual(total, 1)
+        self.assertEqual(res[0].path, "/x/file199.txt")
+
 
 if __name__ == "__main__":
     unittest.main()
