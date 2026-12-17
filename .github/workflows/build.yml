@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 env:
-  VERSION: v3.0.0
+  VERSION: v3.1.0
   PYTHONUTF8: "1"
   PYTHONIOENCODING: utf-8
 
