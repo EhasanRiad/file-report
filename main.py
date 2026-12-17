@@ -51,6 +51,13 @@ def self_test():
             failures.append("oldest wrong")
         db.close()
 
+        # in-memory instant search over the same index
+        mem = core.MemIndex()
+        mem.load_db(db_path)
+        hits, total, _ = mem.search("প্রাইস")
+        if total != 3 or not hits[0].name.startswith("প্রাইস"):
+            failures.append(f"mem search total={total}")
+
         # duplicates
         groups = core.find_duplicates([root])
         if len(groups) != 1 or len(groups[0][1]) != 2:

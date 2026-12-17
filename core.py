@@ -1,14 +1,16 @@
-"""Core logic (no Qt): persistent sqlite index, search, organize,
-duplicates, zip browsing. Testable headless."""
+"""Core logic (no Qt): persistent sqlite index, in-memory instant search,
+organize, duplicates, zip browsing. Testable headless."""
+import array
 import hashlib
 import os
 import shutil
 import sqlite3
 import time
 import zipfile
+from bisect import bisect_right
 from dataclasses import dataclass
 
-VERSION = "3.0.0"
+VERSION = "3.1.0"
 APP_NAME = "ফাইল ম্যানেজার"
 DEVELOPER = "ইহসান রিয়াদ / Ehasan Riad"
 DEVELOPER_URL = "https://facebook.com/EhasanRiad"
@@ -455,3 +457,219 @@ def drive_usage(path):
         return used, total
     except OSError:
         return 0, 0
+
+
+# ---------------------------------------------------------------------------
+# In-memory instant search (v3.1)
+# ---------------------------------------------------------------------------
+# sqlite stays the persistent store; at startup (and after a scan) every row is
+# loaded into one lower-cased text blob. Searching is a C-speed str.find over
+# that blob, so each keystroke costs a few milliseconds even for millions of
+# files, and typing one more letter only filters the previous result set.
+
+_DIGITS = {0x09E6 + i: ord("0") + i for i in range(10)}      # ০-৯ -> 0-9
+KIND_NAMES = ["ফোল্ডার", "ডকুমেন্ট", "ছবি", "ভিডিও", "অডিও", "জিপ", "প্রোগ্রাম", "ফাইল"]
+_CAT_KIND = {"ডকুমেন্ট": 1, "ছবি": 2, "ভিডিও": 3, "অডিও": 4, "জিপ": 5, "প্রোগ্রাম": 6}
+FILTER_KIND = {"doc": 1, "image": 2, "video": 3}
+WORD_SEPS = frozenset(" -_.([{+,&")
+
+
+def normalize(text):
+    """Case-fold and map Bengali digits to ASCII so ২০২৬ finds 2026."""
+    return text.lower().translate(_DIGITS)
+
+
+def tokens(query):
+    return normalize(query).split()
+
+
+def kind_of(ext, is_dir=False):
+    """0 folder, 1 document, 2 image, 3 video, 4 audio, 5 zip, 6 program, 7 other."""
+    if is_dir:
+        return 0
+    return _CAT_KIND.get(EXT_CATEGORY.get(ext), 7)
+
+
+def highlight_ranges(name, toks):
+    """Merged [start, end) ranges of every token inside name (display text)."""
+    low = normalize(name)
+    if len(low) != len(name):
+        return []
+    spans = []
+    for t in toks:
+        p = low.find(t)
+        if p >= 0:
+            spans.append((p, p + len(t)))
+    spans.sort()
+    merged = []
+    for a, b in spans:
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        else:
+            merged.append((a, b))
+    return merged
+
+
+class _Data:
+    """One immutable snapshot of the index (swapped in atomically)."""
+    __slots__ = ("n", "names", "blob", "offs", "sizes", "mtimes", "kinds",
+                 "dir_idx", "dirs", "cache")
+
+    def entry(self, i):
+        name = self.names[i]
+        return Entry(self.dirs[self.dir_idx[i]] + name, name,
+                     int(self.sizes[i]), self.mtimes[i], self.kinds[i] == 0)
+
+
+class LazyEntries:
+    """List-like view over search hits; builds Entry objects only when asked."""
+
+    def __init__(self, data, ids):
+        self.data, self.ids = data, ids
+
+    def __len__(self):
+        return len(self.ids)
+
+    def __getitem__(self, i):
+        if isinstance(i, slice):
+            return [self.data.entry(x) for x in self.ids[i]]
+        return self.data.entry(self.ids[i])
+
+    def __iter__(self):
+        for x in self.ids:
+            yield self.data.entry(x)
+
+    def sorted(self, key, reverse=False):
+        d = self.data
+        keys = {
+            "name": lambda i: d.blob[d.offs[i]:d.offs[i + 1] - 1],
+            "size": lambda i: d.sizes[i],
+            "mtime": lambda i: d.mtimes[i],
+            "type": lambda i: (d.kinds[i], os.path.splitext(d.names[i])[1].lower()),
+        }[key]
+        return LazyEntries(d, sorted(self.ids, key=keys, reverse=reverse))
+
+
+def _narrows(prev, new):
+    """True when every hit of `new` must already be a hit of `prev`."""
+    if len(new) < len(prev):
+        return False
+    if prev[:-1] != new[:len(prev) - 1]:
+        return False
+    return new[len(prev) - 1].startswith(prev[-1])
+
+
+class MemIndex:
+    CAP = 20000          # most hits kept per query (total shown as "N+")
+
+    def __init__(self):
+        self.data = None
+        self.ready = False
+
+    def count(self):
+        return self.data.n if self.data else 0
+
+    def load_db(self, db_path):
+        conn = sqlite3.connect(db_path)
+        try:
+            rows = conn.execute(
+                "SELECT path,name,size,mtime,is_dir FROM files").fetchall()
+        finally:
+            conn.close()
+        self.load_rows(rows)
+
+    def load_rows(self, rows):
+        # master order: folders first, then shorter names first -> a sensible
+        # ranking inside every bucket without sorting at query time
+        rows = sorted(rows, key=lambda r: (not r[4], len(r[1])))
+        d = _Data()
+        d.n = len(rows)
+        d.names = [r[1] for r in rows]
+        d.sizes = array.array("d", (float(r[2] or 0) for r in rows))
+        d.mtimes = array.array("d", (float(r[3] or 0) for r in rows))
+        d.kinds = bytearray(kind_of(os.path.splitext(r[1])[1].lower(), bool(r[4]))
+                            for r in rows)
+        dir_ids, dirs, dir_idx = {}, [], array.array("I")
+        offs, pos, parts = array.array("Q"), 0, []
+        for path, name, _s, _m, _d in rows:
+            folder = path[:len(path) - len(name)]
+            k = dir_ids.get(folder)
+            if k is None:
+                k = dir_ids[folder] = len(dirs)
+                dirs.append(folder)
+            dir_idx.append(k)
+            low = normalize(name).replace("\n", " ")
+            offs.append(pos)
+            parts.append(low)
+            pos += len(low) + 1
+        offs.append(pos)
+        d.blob = "\n".join(parts) + "\n"
+        d.offs, d.dirs, d.dir_idx, d.cache = offs, dirs, dir_idx, []
+        self.data = d
+        self.ready = True
+
+    def search(self, query, filter_key="all"):
+        """-> (LazyEntries ranked best first, total, capped)."""
+        d = self.data
+        toks = tokens(query)
+        if d is None or not toks:
+            return LazyEntries(d, []), 0, False
+        fkey = filter_key if filter_key in ("doc", "image", "video", "today") else "all"
+        kind_want = FILTER_KIND.get(fkey, -1)
+        midnight = 0.0
+        if fkey == "today":
+            lt = time.localtime()
+            midnight = time.mktime(lt[:3] + (0, 0, 0, 0, 0, -1))
+
+        base = None
+        for ctoks, cf, cids in d.cache:
+            if cf == fkey and _narrows(ctoks, toks) and \
+                    (base is None or len(cids) < len(base)):
+                base = cids
+
+        blob, offs, kinds, mtimes = d.blob, d.offs, d.kinds, d.mtimes
+        t0, rest = toks[0], toks[1:]
+        find = blob.find
+        master, capped = [], False
+        pre, word, mid = [], [], []
+
+        def accept(i, p):
+            if kind_want >= 0 and kinds[i] != kind_want:
+                return
+            if fkey == "today" and (kinds[i] == 0 or mtimes[i] < midnight):
+                return
+            lo, hi = offs[i], offs[i + 1] - 1
+            for t in rest:
+                if find(t, lo, hi) < 0:
+                    return
+            master.append(i)
+            if p == lo:
+                pre.append(i)
+            elif blob[p - 1] in WORD_SEPS:
+                word.append(i)
+            else:
+                mid.append(i)
+
+        cap = self.CAP
+        if base is None:
+            pos, end = 0, len(blob)
+            while len(master) < cap:
+                p = find(t0, pos)
+                if p < 0:
+                    break
+                i = bisect_right(offs, p) - 1
+                pos = offs[i + 1]
+                accept(i, p)
+            else:
+                capped = True
+        else:
+            for i in base:
+                p = find(t0, offs[i], offs[i + 1] - 1)
+                if p >= 0:
+                    accept(i, p)
+        d.cache.insert(0, (toks, fkey, master))
+        del d.cache[12:]
+        if capped:
+            d.cache.pop(0)                  # incomplete list: never narrow from it
+        ranked = pre + word + mid
+        return LazyEntries(d, ranked), len(ranked), capped
